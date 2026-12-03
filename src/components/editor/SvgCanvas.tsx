@@ -533,37 +533,57 @@ export function SvgCanvas({ svgSource, selectedId, onSelect, onChange }: Props) 
   const transformRef = useRef(transform);
   transformRef.current = transform;
 
-  // Middle-button drag pans the canvas from anywhere, including over elements
-  // (their handlers ignore non-primary buttons, so the event reaches here).
-  const panRef = useRef(false);
-  const onContainerPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 1 || panRef.current) return;
-    e.preventDefault();
+  // Handle the actual mouse press in capture phase: cancelling pointerdown alone
+  // does not reliably suppress browser middle-button autoscroll. Mousedown also
+  // fires when the wheel is pressed while another mouse button is already held.
+  useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    panRef.current = true;
-    el.style.cursor = "grabbing";
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const base = transformRef.current;
+    let finishPan: (() => void) | null = null;
 
-    const onMove = (ev: PointerEvent) => {
-      setTransform({
-        scale: base.scale,
-        tx: base.tx + (ev.clientX - startX),
-        ty: base.ty + (ev.clientY - startY),
-      });
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (finishPan) return;
+      const previousCursor = el.style.cursor;
+      el.style.cursor = "grabbing";
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const base = transformRef.current;
+
+      const onMove = (ev: MouseEvent) => {
+        if ((ev.buttons & 4) === 0) {
+          finishPan?.();
+          return;
+        }
+        ev.preventDefault();
+        setTransform({
+          scale: base.scale,
+          tx: base.tx + (ev.clientX - startX),
+          ty: base.ty + (ev.clientY - startY),
+        });
+      };
+      const onUp = (ev: MouseEvent) => {
+        if (ev.button === 1 || (ev.buttons & 4) === 0) finishPan?.();
+      };
+      const onBlur = () => finishPan?.();
+      finishPan = () => {
+        el.style.cursor = previousCursor;
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("blur", onBlur);
+        finishPan = null;
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      window.addEventListener("blur", onBlur);
     };
-    const onUp = () => {
-      panRef.current = false;
-      el.style.cursor = "";
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+    el.addEventListener("mousedown", onMouseDown, { capture: true, passive: false });
+    return () => {
+      finishPan?.();
+      el.removeEventListener("mousedown", onMouseDown, true);
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
   }, []);
 
   // Ctrl + wheel (and trackpad pinch, which also sets ctrlKey) zooms toward the
@@ -804,7 +824,6 @@ export function SvgCanvas({ svgSource, selectedId, onSelect, onChange }: Props) 
   return (
     <div
       ref={containerRef}
-      onPointerDown={onContainerPointerDown}
       onAuxClick={(e) => {
         if (e.button === 1) e.preventDefault();
       }}

@@ -8,3 +8,5 @@
 > Commits you push to the connected branch sync back to Lovable and show up in
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
+
+- Canvas middle-mouse panning uses a native capture-phase mousedown listener with window move/release and blur cleanup to suppress browser autoscroll and handle button chords reliably.
